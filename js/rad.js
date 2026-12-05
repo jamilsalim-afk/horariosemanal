@@ -340,6 +340,8 @@ function gerarRelatorioRAD() {
                         <th>Integrado</th>
                         <th>Superior</th>
                         <th>Total de aulas</th>
+                        <th>Média Integrado</th>
+                        <th>Média Superior</th>
                         <th>Média semanal</th>
                     </tr>
                 </thead>
@@ -351,7 +353,9 @@ function gerarRelatorioRAD() {
                         <td>${s.integrado}</td>
                         <td>${s.superior}</td>
                         <td>${s.total}</td>
-                        <td>${rad_num(s.mediaSemanal)}</td>
+                        <td>${rad_num(s.mediaIntegrado)}</td>
+                        <td>${rad_num(s.mediaSuperior)}</td>
+                        <td><strong>${rad_num(s.mediaSemanal)}</strong></td>
                     </tr>`).join("")}
                     <tr class="rad-linha-total">
                         <td>ANUAL</td>
@@ -359,10 +363,38 @@ function gerarRelatorioRAD() {
                         <td>${res.integrado}</td>
                         <td>${res.superior}</td>
                         <td>${res.total}</td>
+                        <td>${rad_num(res.mediaIntegrado)}</td>
+                        <td>${rad_num(res.mediaSuperior)}</td>
                         <td>${rad_num(res.mediaSemanal)}</td>
                     </tr>
                 </tbody>
             </table>
+        </div>` : "";
+
+    // ---------- médias em destaque (ANUAL): 1º sem, 2º sem e anual ----------
+    const semN = n => r.porSemestre.find(s => s.semestre === n);
+    const cardMedia = (titulo, s, destaque) => `
+        <div class="estat-card ${destaque ? "rad-destaque" : ""}">
+            <small class="rad-card-titulo">${titulo}</small>
+            <span>${s ? rad_num(s.mediaSemanal) : "—"}</span>
+            <small>aulas/semana</small>
+            ${s ? `<small class="rad-card-detalhe">
+                Integrado ${rad_num(s.mediaIntegrado)} · Superior ${rad_num(s.mediaSuperior)}<br>
+                ${s.total} aulas em ${s.semanasLetivas} semanas
+            </small>` : `<small class="rad-card-detalhe">sem semanas letivas</small>`}
+        </div>`;
+
+    const cardsMedias = r.anual ? `
+        <div class="estatistica-cards rad-cards rad-medias">
+            ${cardMedia("MÉDIA SEMANAL — 1º SEMESTRE", semN(1), false)}
+            ${cardMedia("MÉDIA SEMANAL — 2º SEMESTRE", semN(2), false)}
+            ${cardMedia("MÉDIA SEMANAL ANUAL (base p/ RAD)", {
+                mediaSemanal: res.mediaSemanal,
+                mediaIntegrado: res.mediaIntegrado,
+                mediaSuperior: res.mediaSuperior,
+                total: res.total,
+                semanasLetivas: res.semanasLetivas
+            }, true)}
         </div>` : "";
 
     // ---------- cards de resumo ----------
@@ -373,11 +405,14 @@ function gerarRelatorioRAD() {
             <small>(semanas de ${res.primeiraSemana} a ${res.ultimaSemana})</small>
         </div>
 
+        ${cardsMedias}
+
         <div class="estatistica-cards rad-cards">
+            ${r.anual ? "" : `
             <div class="estat-card rad-destaque">
                 <span>${rad_num(res.mediaSemanal)}</span>
                 <small>Média semanal de aulas<br>(base p/ RAD)</small>
-            </div>
+            </div>`}
             <div class="estat-card">
                 <span>${res.total}</span>
                 <small>Total de aulas ${termo}</small>
@@ -566,10 +601,23 @@ function exportarRelatorioRADPDF() {
         ["Aulas no Ensino Médio Integrado", String(res.integrado)],
         ["Aulas no Ensino Superior", String(res.superior)],
         [`Dias trabalhados ${termo}`, `${res.diasTrabalhados} (média de ${rad_num(res.mediaDias)} dias/semana)`],
-        ["MÉDIA SEMANAL DE AULAS", rad_num(res.mediaSemanal)],
-        ["Média semanal (apenas semanas com aula)", rad_num(res.mediaSemanalComAula)],
     ];
-    const idxDestaque = 6;
+
+    const destaques = [];
+    if (r.anual) {
+        r.porSemestre.forEach(s => {
+            corpoResumo.push([`MÉDIA SEMANAL — ${s.semestre}º SEMESTRE`,
+                `${rad_num(s.mediaSemanal)}  (Integrado ${rad_num(s.mediaIntegrado)} | Superior ${rad_num(s.mediaSuperior)})`]);
+            destaques.push(corpoResumo.length - 1);
+        });
+        corpoResumo.push(["MÉDIA SEMANAL ANUAL",
+            `${rad_num(res.mediaSemanal)}  (Integrado ${rad_num(res.mediaIntegrado)} | Superior ${rad_num(res.mediaSuperior)})`]);
+    } else {
+        corpoResumo.push(["MÉDIA SEMANAL DE AULAS",
+            `${rad_num(res.mediaSemanal)}  (Integrado ${rad_num(res.mediaIntegrado)} | Superior ${rad_num(res.mediaSuperior)})`]);
+    }
+    const idxDestaque = corpoResumo.length - 1;
+    corpoResumo.push(["Média semanal (apenas semanas com aula)", rad_num(res.mediaSemanalComAula)]);
 
     pdf.autoTable({
         startY: 33,
@@ -581,7 +629,11 @@ function exportarRelatorioRADPDF() {
         headStyles: { fillColor: verde, textColor: 255, fontStyle: "bold" },
         columnStyles: { 0: { cellWidth: 85, fontStyle: "bold" } },
         didParseCell: d => {
-            if (d.section === "body" && d.row.index === idxDestaque) {
+            if (d.section !== "body") return;
+            if (d.row.index === idxDestaque) {
+                d.cell.styles.fillColor = [200, 230, 201];
+                d.cell.styles.fontStyle = "bold";
+            } else if (destaques.includes(d.row.index)) {
                 d.cell.styles.fillColor = verdeClaro;
                 d.cell.styles.fontStyle = "bold";
             }
@@ -592,19 +644,21 @@ function exportarRelatorioRADPDF() {
     // ---------- quadro por semestre (ANUAL) ----------
     if (r.anual && r.porSemestre.length) {
         const corpo = r.porSemestre.map(s => [
-            `${s.semestre}º Semestre`, s.semanasLetivas, s.integrado, s.superior, s.total, rad_num(s.mediaSemanal)
+            `${s.semestre}º Semestre`, s.semanasLetivas, s.integrado, s.superior, s.total,
+            rad_num(s.mediaIntegrado), rad_num(s.mediaSuperior), rad_num(s.mediaSemanal)
         ]);
-        corpo.push(["ANUAL", res.semanasLetivas, res.integrado, res.superior, res.total, rad_num(res.mediaSemanal)]);
+        corpo.push(["ANUAL", res.semanasLetivas, res.integrado, res.superior, res.total,
+            rad_num(res.mediaIntegrado), rad_num(res.mediaSuperior), rad_num(res.mediaSemanal)]);
 
         pdf.autoTable({
             startY: pdf.lastAutoTable.finalY + 6,
             margin: margem,
             theme: "grid",
-            head: [["Período", "Semanas letivas", "Integrado", "Superior", "Total de aulas", "Média semanal"]],
+            head: [["Período", "Semanas letivas", "Aulas Integrado", "Aulas Superior", "Total de aulas", "Média Integrado", "Média Superior", "Média semanal"]],
             body: corpo,
-            styles: { fontSize: 8.5, cellPadding: 1.6, halign: "center" },
+            styles: { fontSize: 8, cellPadding: 1.5, halign: "center", valign: "middle" },
             headStyles: { fillColor: verde, textColor: 255, fontStyle: "bold" },
-            columnStyles: { 0: { halign: "left", fontStyle: "bold" } },
+            columnStyles: { 0: { halign: "left", fontStyle: "bold", cellWidth: 24 } },
             didParseCell: d => {
                 if (d.section === "body" && d.row.index === corpo.length - 1) {
                     d.cell.styles.fillColor = verdeClaro;
@@ -758,6 +812,11 @@ function exportarRelatorioRADPDF() {
       #tabelaResumoRelatorio tr.rad-linha-subtotal small{font-weight:normal;margin-left:4px;}
       #tabelaResumoRelatorio tr.rad-separador td{background:#c8e6c9 !important;color:#1b5e20;font-weight:bold;text-align:left;padding-left:10px;}
       .rad-semestres{margin:0 20px 12px;}
+      .rad-medias{margin-bottom:0;}
+      .rad-medias .estat-card{display:flex;flex-direction:column;gap:4px;}
+      .rad-medias .rad-card-titulo{font-weight:700;font-size:12px;letter-spacing:.3px;color:#2e7d32;}
+      .rad-medias .estat-card span{font-size:34px;}
+      .rad-medias .rad-card-detalhe{font-size:12px;line-height:1.5;}
       .rad-tabela-semestres{width:100%;border-collapse:collapse;font-size:13px;}
       .rad-tabela-semestres th{background:#2e7d32;color:#fff;padding:8px;border:1px solid var(--border-color,#ccc);}
       .rad-tabela-semestres td{padding:7px;text-align:center;border:1px solid var(--border-color,#ccc);}
